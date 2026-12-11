@@ -3,7 +3,7 @@ schema_version = "1.0.0"
 id = "wrapfit_rig"
 version = "1.0.0"
 name = "WrapFit Rig"
-tagline = "Transfer the Rain body rig and refit after moving joints"
+tagline = "Transfer body skinning to a character, refit after moving joints"
 maintainer = "criel2019"
 type = "add-on"
 
@@ -17,7 +17,7 @@ copyright = ["2026 criel2019"]
 platforms = ["windows-x64"]
 
 [permissions]
-files = "Read the character and Rain files, write results beside them"
+files = "Read the character and source rig, write results beside them"
 
 [build]
 paths_exclude_pattern = [
