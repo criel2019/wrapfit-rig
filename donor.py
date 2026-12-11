@@ -773,21 +773,28 @@ def _bone_weights(body, arm):
     return wsum
 
 
-def _driven_pose_keys(body, arm):
+def _driven_pose_keys(body, driver_arms):
     sk = body.data.shape_keys
     if not sk or not sk.animation_data:
         return []
+    arm_ids = set()
+    for a in driver_arms:
+        arm_ids.add(a)
+        arm_ids.add(a.data)
     driven = set()
     for fc in sk.animation_data.drivers:
         m = re.match(r'^key_blocks\["(.+)"\]\.value$', fc.data_path)
         if not m:
             continue
+        kname = m.group(1)
+        if kname.endswith(("InputPose.L", "InputPose.R")):
+            continue
         if any(
-            t.id in (arm, arm.data)
+            t.id in arm_ids
             for var in fc.driver.variables
             for t in var.targets
         ):
-            driven.add(m.group(1))
+            driven.add(kname)
     return [k for k in list(sk.key_blocks)[1:] if k.name in driven]
 
 
@@ -795,11 +802,25 @@ def _extract_general(out, shapes, overrides):
     arms = [
         o
         for o in bpy.data.objects
-        if o.type == "ARMATURE" and any(b.use_deform for b in o.data.bones)
+        if o.type == "ARMATURE"
+        and any(b.use_deform for b in o.data.bones)
+        and _skinned_meshes(o)
     ]
     if not arms:
-        raise ValueError("No armature with deform bones in source")
+        raise ValueError("No armature with skinned deform meshes in source")
     arm = max(arms, key=lambda a: sum(1 for b in a.data.bones if b.use_deform))
+    ctrl_arm = next(
+        (
+            o
+            for o in bpy.data.objects
+            if o.type == "ARMATURE" and o != arm and o.data == arm.data
+        ),
+        arm,
+    )
+    driver_col = next(
+        (c for c in bpy.data.collections if " | Corrective drivers" in c.name),
+        None,
+    )
     arm.data.pose_position = "REST"
     bpy.context.view_layer.update()
 
@@ -1277,7 +1298,10 @@ def _extract_general(out, shapes, overrides):
     faces = np.array([list(t.vertices) for t in me.loop_triangles])
     weights = np.zeros((len(points), len(names)), np.float32)
     groups = [x.name for x in body.vertex_groups]
-    keys = _driven_pose_keys(body, arm) if shapes else []
+    driver_arms = [arm, ctrl_arm]
+    if driver_col is not None:
+        driver_arms.extend(o for o in driver_col.all_objects if o.type == "ARMATURE")
+    keys = _driven_pose_keys(body, driver_arms) if shapes else []
     masks = {k.vertex_group: np.zeros(len(points), "f") for k in keys if k.vertex_group}
     for v in me.vertices:
         for g in v.groups:
@@ -1357,6 +1381,7 @@ def _extract_general(out, shapes, overrides):
         bpy.context.view_layer.update()
 
     mapping = {raw: names[idx] for raw, idx in lookup.items()}
+    credit = str(bpy.context.scene.get("attribution") or GENERAL_CREDIT)
     print(
         "Source rig",
         arm.name,
@@ -1385,8 +1410,10 @@ def _extract_general(out, shapes, overrides):
         mute=[k.mute for k in keys],
         delta=delta,
         prefix="Source_",
-        credit=GENERAL_CREDIT,
+        credit=credit,
         src_arm=arm.name,
+        src_ctrl_arm=ctrl_arm.name,
+        src_driver_col=driver_col.name if driver_col is not None else "",
         src_body=body.name,
         src_world=np.array(src_world, dtype=np.float64),
         mapping=json.dumps(mapping),
@@ -1396,7 +1423,11 @@ def _extract_general(out, shapes, overrides):
 
 def extract(out, shapes, map_path=None):
     overrides = json.loads(Path(map_path).read_text(encoding="utf8")) if map_path else {}
-    if "RIG-rain" in bpy.data.objects and not overrides:
+    if (
+        "RIG-rain" in bpy.data.objects
+        and "GEO-rain-body" in bpy.data.objects
+        and not overrides
+    ):
         return _extract_rain(out, shapes)
     return _extract_general(out, shapes, overrides)
 

@@ -75,6 +75,8 @@ def _segment_pair(parent_name, helper_name, bn, is_rain):
 def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
     src_blend = cfg.get("source_blend") or cfg.get("source") or cfg["rain"]
     src_arm = str(h["src_arm"]) if "src_arm" in h else "RIG-rain"
+    src_ctrl_arm = str(h["src_ctrl_arm"]) if "src_ctrl_arm" in h else src_arm
+    src_driver_col = str(h["src_driver_col"]) if "src_driver_col" in h else ""
     src_body = str(h["src_body"]) if "src_body" in h else "GEO-rain-body"
     prefix = str(h["prefix"]) if "prefix" in h else "Rain_"
     is_rain = prefix == "Rain_"
@@ -83,25 +85,55 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
     B = h["mat"]
     s = o.data.shape_keys
     need_body = bool(cfg["shape_keys"] and len(h["keys"]))
-    with bpy.data.libraries.load(src_blend, link=False) as (src, dst):
-        dst.objects = [src_arm] + ([src_body] if need_body else [])
-    r = dst.objects[0]
-    ref = dst.objects[1] if need_body else None
     collection = bpy.data.collections.new(prefix.rstrip("_") + " | Corrective drivers")
     sc.collection.children.link(collection)
-    collection.objects.link(r)
-    if "src_world" in h:
-        src_world = Matrix(h["src_world"].tolist())
-        if r.parent is not None or r.matrix_world != src_world:
-            r.parent = None
-            r.matrix_world = src_world
-    r.data.pose_position = "POSE"
-    if r.animation_data:
-        r.animation_data.action = None
-    r.hide_render = True
-    r.hide_set(True)
-    r.hide_viewport = False
-    p = r.pose.bones
+    chained = bool(src_driver_col)
+    if chained:
+        with bpy.data.libraries.load(src_blend, link=False) as (src, dst):
+            dst.collections = [src_driver_col]
+            dst.objects = [src_ctrl_arm] + ([src_body] if need_body else [])
+        driver_col = dst.collections[0]
+        ctrl_arm = dst.objects[0]
+        ref = dst.objects[1] if need_body else None
+        collection.children.link(driver_col)
+        if ctrl_arm.name not in collection.all_objects:
+            collection.objects.link(ctrl_arm)
+        r = next(
+            (
+                ob
+                for ob in driver_col.all_objects
+                if ob.type == "ARMATURE" and ob.name.split(".")[0] == src_arm
+            ),
+            ctrl_arm,
+        )
+        for ob in list(driver_col.all_objects) + [ctrl_arm]:
+            ob.hide_render = True
+            ob.hide_set(True)
+            ob.hide_viewport = False
+            if ob.type == "ARMATURE":
+                ob.data.pose_position = "POSE"
+                if ob.animation_data:
+                    ob.animation_data.action = None
+    else:
+        with bpy.data.libraries.load(src_blend, link=False) as (src, dst):
+            dst.objects = [src_arm] + ([src_body] if need_body else [])
+        r = ctrl_arm = dst.objects[0]
+        ref = dst.objects[1] if need_body else None
+        collection.objects.link(r)
+        if "src_world" in h:
+            src_world = Matrix(h["src_world"].tolist())
+            if r.parent is not None or r.matrix_world != src_world:
+                r.parent = None
+                r.matrix_world = src_world
+        r.data.pose_position = "POSE"
+        if r.animation_data:
+            r.animation_data.action = None
+        r.hide_render = True
+        r.hide_set(True)
+        r.hide_viewport = False
+
+    p = ctrl_arm.pose.bones
+    p_skin = r.pose.bones
     if "Properties_IKFK" in p:
         b = p["Properties_IKFK"]
         for k in b.keys():
@@ -116,7 +148,7 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         if n in p:
             p[n].matrix_basis = Matrix.Identity(4)
 
-    R_world = r.matrix_world.to_quaternion().to_matrix()
+    R_world = ctrl_arm.matrix_world.to_quaternion().to_matrix()
 
     def origin(n, k, A):
         ob = bpy.data.objects.new(n, None)
@@ -147,7 +179,7 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
             c.owner_space = "LOCAL"
             c.mix_mode = "REPLACE"
     else:
-        deform_names = {b.name for b in r.data.bones if b.use_deform}
+        deform_names = {b.name for b in ctrl_arm.data.bones if b.use_deform}
         std_raw = {
             str(h["raw"][k])
             for k, name in enumerate(bn)
@@ -158,18 +190,18 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
             if pb.name in std_raw:
                 for c in list(pb.constraints):
                     pb.constraints.remove(c)
-            else:
+            elif not chained:
                 for c in list(pb.constraints):
-                    if not _deform_only_constraint(c, r, deform_names):
+                    if not _deform_only_constraint(c, ctrl_arm, deform_names):
                         pb.constraints.remove(c)
-        if r.animation_data and r.animation_data.drivers:
-            for fc in list(r.animation_data.drivers):
+        if not chained and ctrl_arm.animation_data and ctrl_arm.animation_data.drivers:
+            for fc in list(ctrl_arm.animation_data.drivers):
                 m = re.match(r'^pose\.bones\["([^"]+)"\]', fc.data_path)
                 if not m:
                     continue
                 bname = m.group(1)
-                if bname in std_raw or not _deform_only_driver(fc, r, deform_names):
-                    r.animation_data.drivers.remove(fc)
+                if bname in std_raw or not _deform_only_driver(fc, ctrl_arm, deform_names):
+                    ctrl_arm.animation_data.drivers.remove(fc)
         parents = h["pa"]
         for k, name in enumerate(bn):
             if k == 0 or name.startswith("COR-"):
@@ -188,12 +220,14 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
             c.owner_space = "LOCAL"
             c.mix_mode = "REPLACE"
 
+    ctrl_arm.update_tag()
     r.update_tag()
     bpy.context.view_layer.update()
 
     # Sample the source rig in the actual target bind, before inserting animation.
     W = r.matrix_world
-    neutral_world = np.stack([np.array(W @ p[n].matrix) for n in h["raw"]])
+    W_ctrl = ctrl_arm.matrix_world
+    neutral_world = np.stack([np.array(W @ p_skin[n].matrix) for n in h["raw"]])
     control_for = {driven: ctrl for ctrl, driven, _ in ctrl_rows}
     baseline = {}
     if need_body:
@@ -268,7 +302,7 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         return float(np.linalg.norm(v))
 
     active_helpers = None
-    if not ctrl_rows:
+    if not ctrl_rows and not chained:
         driven_bones = set()
         if r.animation_data and r.animation_data.drivers:
             for fc in r.animation_data.drivers:
@@ -277,7 +311,7 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
                     driven_bones.add(m.group(1))
         active_helpers = {
             pb.name
-            for pb in p
+            for pb in p_skin
             if len(pb.constraints) > 0 or pb.name in driven_bones
         }
 
@@ -309,10 +343,10 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         # Comparing against that deform parent would cancel the very motion
         # the target helper must inherit (particularly upper-arm twist).
         motion_parent = control_for.get(bn[m], str(h["raw"][m]))
-        motion_bind = W @ p[motion_parent].matrix
+        motion_bind = W_ctrl @ p[motion_parent].matrix
         refn = empty(
             n + " | origin",
-            r,
+            ctrl_arm,
             motion_parent,
             motion_bind.inverted() @ frame(Q.T, neutral_world[k, :3, 3]),
         )
