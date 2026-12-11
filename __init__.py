@@ -56,12 +56,15 @@ STAGES = {
 TYPICAL = {"1": 2, "2": 50, "3": 11, "4": 7, "5": 10, "6": 10}
 KNOWN = [
     ("No module named", "이 Python 에 NumPy 또는 SciPy 가 없습니다. 설정에서 다른 Python 을 고르세요"),
-    ("Specify a trusted Rain", "설정에서 Rain 파일을 정하세요"),
+    ("Specify a source rig", "설정에서 원본 리그 파일을 정하세요"),
+    ("Specify a trusted Rain", "설정에서 원본 리그 파일을 정하세요"),
     ("Input missing", "입력 파일이 없습니다"),
     ("Visual Studio", "C++ 빌드 도구(Visual Studio Build Tools)가 필요합니다"),
     ("Set --blender", "Blender 실행 파일을 찾지 못했습니다"),
-    ("Unknown deform group", "Rain 파일이 Rain v4 원본이 아닙니다"),
-    ("Incomplete donor skin", "Rain 파일이 Rain v4 원본이 아닙니다"),
+    ("Unknown deform group", "원본 리그의 변형 본 구성을 읽지 못했습니다"),
+    ("Incomplete donor skin", "원본 리그의 몸 스키닝이 비어 있습니다"),
+    ("Missing required bones", "원본 리그에서 필수 사람형 본을 찾지 못했습니다"),
+    ("must be Z-up", "원본 리그는 Z축이 위를 향해야 합니다"),
     ("No usable wrist", "캐릭터에서 손을 찾지 못했습니다"),
     ("no knee contour", "캐릭터에서 무릎을 찾지 못했습니다"),
     ("missing inter-leg bridge", "캐릭터의 두 다리 사이를 찾지 못했습니다"),
@@ -80,8 +83,12 @@ def python_path():
     return settings().python or shutil.which("python") or shutil.which("py") or ""
 
 
-def rain_path():
-    return bpy.path.abspath(settings().rain) or os.environ.get("WRAPFIT_RAIN", "")
+def source_path():
+    return (
+        bpy.path.abspath(settings().rain)
+        or os.environ.get("WRAPFIT_SOURCE")
+        or os.environ.get("WRAPFIT_RAIN", "")
+    )
 
 
 def finished_rig(context=None):
@@ -270,16 +277,16 @@ def launch(operator, kind, command, log, **noted):
     return {"FINISHED"}
 
 
-def start(operator, target, rain, chosen, joints=None, old=None):
+def start(operator, target, source, chosen, joints=None, old=None):
     """Run rig.py on a new result folder and watch it from a timer."""
-    for path, label in [(target, "대상 GLB 파일이 없습니다"), (rain, "Rain 파일이 없습니다")]:
+    for path, label in [(target, "대상 GLB 파일이 없습니다"), (source, "원본 리그 파일이 없습니다")]:
         if not Path(path).is_file():
             operator.report({"ERROR"}, f"{label}: {path or '설정에서 정하세요'}")
             return {"CANCELLED"}
     results = results_folder(target)
     results.mkdir(parents=True, exist_ok=True)
     out = results / f"{Path(target).stem}_{time.strftime('%Y%m%d_%H%M%S')}"
-    command = ["--target", target, "--rain", rain, "--out", str(out)]
+    command = ["--target", target, "--source", source, "--out", str(out)]
     command += ["--cache", str(results / "cache")] + chosen
     placed = results / (out.name + "_joints.json")
     if joints:
@@ -299,7 +306,8 @@ def start(operator, target, rain, chosen, joints=None, old=None):
         sent=joint_heads(old) if old else {},
         meta={
             "target": target,
-            "rain": rain,
+            "source": source,
+            "rain": source,
             "options": chosen,
             "pins": sorted(joints["joints"]) if joints else [],
             "auto": json.loads(old["wrapfit_auto"]) if old else None,
@@ -438,7 +446,7 @@ def bring(folder, old=None, meta=None):
             wanted.texts = [t for t in source.texts if t.startswith("WrapFit")]
         made = wanted.scenes[0]
         for text in wanted.texts:
-            # One copy of the Rain attribution is enough.
+            # One copy of the attribution text is enough.
             if text.name.rsplit(".", 1)[0] in had_text:
                 bpy.data.texts.remove(text)
         if "attribution" in made and "attribution" not in scene:
@@ -463,12 +471,14 @@ def bring(folder, old=None, meta=None):
         heads = joint_heads(ob)
         meta["auto"] = meta.get("auto") or heads
         note.write_text(json.dumps(meta), encoding="utf8")
+        src = meta.get("source") or meta.get("rain", "")
         ob["wrapfit_heads"] = json.dumps(heads)
         ob["wrapfit_auto"] = json.dumps(meta["auto"])
         ob["wrapfit_lift"] = json.dumps(report.get("target_rest_pose", {}))
         ob["wrapfit_pins"] = json.dumps(meta["pins"])
         ob["wrapfit_target"] = meta["target"]
-        ob["wrapfit_rain"] = meta["rain"]
+        ob["wrapfit_source"] = src
+        ob["wrapfit_rain"] = src
         ob["wrapfit_options"] = json.dumps(meta["options"])
         ob["wrapfit_folder"] = str(folder)
         ob["wrapfit_previous"] = meta["previous"]
@@ -512,7 +522,10 @@ def replace(old, ob):
     bpy.data.objects.remove(old)
     mine = set(ob.users_collection)
     for group in sorted(groups, key=lambda c: len(c.children)):
-        if group.name.startswith(("WrapFit", "Rain |")) and not (
+        if (
+            group.name.startswith(("WrapFit", "Rain |", "Source |"))
+            or " | Corrective drivers" in group.name
+        ) and not (
             {o for o in group.all_objects} - {ob}
         ):
             if ob.name in group.objects and len(mine) > 1:
@@ -568,7 +581,7 @@ def chosen_meshes(context):
 class WRAPFIT_OT_create(bpy.types.Operator):
     bl_idname = "wrapfit.create"
     bl_label = "리그 만들기"
-    bl_description = "캐릭터에 Rain 리그를 옮겨 이 씬에 들입니다"
+    bl_description = "캐릭터에 원본 리그의 스키닝을 옮겨 이 씬에 들입니다"
 
     @classmethod
     def poll(cls, context):
@@ -607,7 +620,7 @@ class WRAPFIT_OT_create(bpy.types.Operator):
                 use_selection=True,
                 export_animations=False,
             )
-        result = start(self, target, rain_path(), options())
+        result = start(self, target, source_path(), options())
         if s.source == "SELECTED":
             if result == {"FINISHED"}:
                 job["source"] = [o.name for o in meshes]
@@ -707,7 +720,7 @@ class WRAPFIT_OT_refit(bpy.types.Operator):
         return start(
             self,
             ob["wrapfit_target"],
-            ob["wrapfit_rain"],
+            ob.get("wrapfit_source") or ob["wrapfit_rain"],
             json.loads(ob["wrapfit_options"]),
             {
                 "joints": {n: heads[n] for n in placed if n in heads},
@@ -876,8 +889,8 @@ class WRAPFIT_PT_panel(bpy.types.Panel):
                     else "캐릭터 메시를 선택하세요",
                     icon="MESH_DATA" if meshes else "ERROR",
                 )
-            if not rain_path():
-                body.label(text="아래 설정에서 Rain 파일을 정하세요", icon="ERROR")
+            if not source_path():
+                body.label(text="아래 설정에서 원본 리그 파일을 정하세요", icon="ERROR")
             body.operator("wrapfit.create")
         header, body = layout.panel("wrapfit_options", default_closed=True)
         header.label(text="만들기 옵션")
@@ -888,7 +901,7 @@ class WRAPFIT_PT_panel(bpy.types.Panel):
             body.prop(s, "body_only")
             body.prop(s, "body")
             body.prop(s, "glb")
-        header, body = layout.panel("wrapfit_settings", default_closed=bool(rain_path()))
+        header, body = layout.panel("wrapfit_settings", default_closed=bool(source_path()))
         header.label(text="설정")
         if body:
             s.draw_paths(body)
@@ -908,7 +921,9 @@ class WrapFitSettings(bpy.types.AddonPreferences):
         name="대상 GLB", subtype="FILE_PATH", description="리그를 옮겨 받을 캐릭터 GLB"
     )
     rain: bpy.props.StringProperty(
-        name="Rain 파일", subtype="FILE_PATH", description="Blender Studio Rain v4 원본"
+        name="원본 리그 파일",
+        subtype="FILE_PATH",
+        description="스키닝을 가져올 원본 사람형 리그 (.blend, .fbx, .glb, .gltf)",
     )
     results: bpy.props.StringProperty(
         name="결과 폴더",
@@ -927,10 +942,10 @@ class WrapFitSettings(bpy.types.AddonPreferences):
         description="캐릭터마다 남겨 둘 최근 결과 폴더 수. 0 이면 지우지 않습니다",
     )
     helpers: bpy.props.BoolProperty(
-        name="보조 본", default=True, description="Rain 의 보정용 보조 본을 함께 옮깁니다"
+        name="보조 본", default=True, description="원본 리그의 보정용 보조 본을 함께 옮깁니다"
     )
     shape_keys: bpy.props.BoolProperty(
-        name="자세 보정 키", default=True, description="Rain 의 자세 보정 셰이프 키를 함께 옮깁니다"
+        name="자세 보정 키", default=True, description="원본 리그의 자세 보정 셰이프 키를 함께 옮깁니다"
     )
     flip: bpy.props.BoolProperty(
         name="뒤를 보는 캐릭터", description="캐릭터가 반대쪽을 보고 있으면 180도 돌립니다"

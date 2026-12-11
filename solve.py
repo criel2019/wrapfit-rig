@@ -41,7 +41,15 @@ def ring(v, f, fit, pivot, radius, axis):
     return (fit[a] + t * (fit[b] - fit[a]))[near]
 
 
-def align(v, f, res, u, g, src, mat, names, dst, probe):
+SPLIT = [
+    ("UpperLeg", "LowerLeg"),
+    ("LowerLeg", "Foot"),
+    ("UpperArm", "LowerArm"),
+    ("LowerArm", "Hand"),
+]
+
+
+def align(v, f, res, u, g, src, mat, names, dst, probe, parents=None, is_rain=True):
     ix = names.index
     notes = {}
     x = np.array([dst[s + "_hip"][0] for s in ("Left", "Right")])
@@ -118,33 +126,26 @@ def align(v, f, res, u, g, src, mat, names, dst, probe):
         offset = p - mat[k, :3, 3]
         mat[k, :3, 3] = p
         for i, child in enumerate(names):
-            if child.endswith(n[-2:]) and (
-                (
-                    n.startswith("LowerLeg")
-                    and child.startswith(("COR-ShinCap", "COR-Shin_Top"))
+            if is_rain:
+                move = child.endswith(n[-2:]) and (
+                    (
+                        n.startswith("LowerLeg")
+                        and child.startswith(("COR-ShinCap", "COR-Shin_Top"))
+                    )
+                    or (n.startswith("Foot") and child.startswith("COR-Shin_Bot"))
                 )
-                or (n.startswith("Foot") and child.startswith("COR-Shin_Bot"))
-            ):
+            else:
+                move = child.startswith("COR-") and parents is not None and parents[i] == k
+            if move:
                 mat[i, :3, 3] += offset
     for tag in (".L", ".R"):
-        for a, b in [
-            ("UpperLeg", "LowerLeg"),
-            ("LowerLeg", "Foot"),
-            ("UpperArm", "LowerArm"),
-            ("LowerArm", "Hand"),
-        ]:
-            mat[ix(a + "2" + tag), :3, 3] = (
-                mat[ix(a + tag), :3, 3] + mat[ix(b + tag), :3, 3]
-            ) / 2
+        for a, b in SPLIT:
+            mid = a + "2" + tag
+            if mid in names:
+                mat[ix(mid), :3, 3] = (
+                    mat[ix(a + tag), :3, 3] + mat[ix(b + tag), :3, 3]
+                ) / 2
     return notes
-
-
-SPLIT = [
-    ("UpperLeg", "LowerLeg"),
-    ("LowerLeg", "Foot"),
-    ("UpperArm", "LowerArm"),
-    ("LowerArm", "Hand"),
-]
 
 
 def place(mat, names, parents, name, point):
@@ -166,9 +167,11 @@ def place(mat, names, parents, name, point):
             mat[i, :3, 3] += offset
     for tag in (".L", ".R"):
         for a, b in SPLIT:
-            mat[names.index(a + "2" + tag), :3, 3] = (
-                mat[names.index(a + tag), :3, 3] + mat[names.index(b + tag), :3, 3]
-            ) / 2
+            mid = a + "2" + tag
+            if mid in names:
+                mat[names.index(mid), :3, 3] = (
+                    mat[names.index(a + tag), :3, 3] + mat[names.index(b + tag), :3, 3]
+                ) / 2
 
 
 def transport(v, f, res, delta):
@@ -314,7 +317,10 @@ def main(out):
     )
     u = u * size + center
     res = res * size + center
-    report = align(v, f, res, u, g, d["mat"], mat, names, dst, SurfaceQuery(u, g))
+    is_rain = (str(d["prefix"]) if "prefix" in d else "Rain_") == "Rain_"
+    report = align(
+        v, f, res, u, g, d["mat"], mat, names, dst, SurfaceQuery(u, g), d["pa"], is_rain
+    )
     report["shoulder_position"] = shoulder_info
     for name, point in {**held, **pins}.items():
         place(mat, names, d["pa"], name, point)
@@ -359,7 +365,7 @@ def main(out):
     weights /= weights.sum(1)[:, None]
     report["target_rest_pose"] = read("rest_pose")
     morph = np.empty((0, len(ids), 3), dtype="f")
-    if cfg["shape_keys"]:
+    if cfg["shape_keys"] and len(d["keys"]):
         delta = np.zeros((len(v), len(d["keys"]), 3))
         np.add.at(delta, a, d["delta"].transpose(1, 0, 2))
         delta /= np.bincount(a)[:, None, None]
@@ -394,7 +400,11 @@ def main(out):
         for i, n in enumerate(names):
             if n.startswith("COR-"):
                 # Shin_Top hangs under the shin but turns with the thigh.
-                j = ix("UpperLeg" + n[-2:]) if "Shin_Top" in n else d["pa"][i]
+                j = (
+                    ix("UpperLeg" + n[-2:])
+                    if is_rain and "Shin_Top" in n and n.endswith((".L", ".R"))
+                    else d["pa"][i]
+                )
                 dest[:, j] += dest[:, i]
                 dest[:, i] = 0
     dest[dest < 1e-6] = 0
@@ -410,7 +420,8 @@ def main(out):
                 return m[j, :3, 3] - m[i, :3, 3]
 
             cal[i] = swing(vec(d["mat"]), vec(mat))
-            cal[ix(start + "2" + side)] = cal[i]
+            if (start + "2" + side) in names:
+                cal[ix(start + "2" + side)] = cal[i]
         for i, n in enumerate(names):
             if n.endswith(side) and (n.startswith("Hand") or " " in n):
                 cal[i] = cal[ix("LowerArm" + side)]

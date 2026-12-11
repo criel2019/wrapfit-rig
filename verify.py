@@ -6,7 +6,7 @@ import json, struct
 import numpy as np
 
 
-def check(path, samples, report, bn):
+def check(path, samples, report, bn, prefix="Rain_"):
     with path.open("rb") as f:
         magic, version, _, size, kind = struct.unpack("<4s4I", f.read(20))
         doc = json.loads(f.read(size))
@@ -53,7 +53,7 @@ def check(path, samples, report, bn):
                 helper_motion += 1
             if tag["path"] == "weights":
                 names = doc["meshes"][node["mesh"]]["extras"]["targetNames"]
-                indices = [j for j, n in enumerate(names) if n.startswith("Rain_")]
+                indices = [j for j, n in enumerate(names) if n.startswith(prefix)]
                 if indices:
                     morphs += len(indices)
                     actual = values.reshape(len(times), len(names))[:, indices]

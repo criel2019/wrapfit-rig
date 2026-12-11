@@ -24,6 +24,12 @@ bi = bn.index
 parents = h["pa"]
 mat = r["mat"]
 pos = mat[:, :3, 3]
+prefix = str(h["prefix"]) if "prefix" in h else "Rain_"
+credit = (
+    str(h["credit"])
+    if "credit" in h
+    else "Rain Rig (CC) Blender Foundation | studio.blender.org | CC BY 4.0 | https://studio.blender.org/characters/rain/v4/ | Adapted body rig and skinning via WrapFit"
+)
 report = json.loads((out / "report.json").read_text())
 lift = report["target_rest_pose"]
 # The lift turned the arm about its own pivots and the rig turns about the
@@ -104,16 +110,16 @@ for o, count in zip(objects, t["counts"]):
     mod = o.modifiers.new("WrapFit", "ARMATURE")
     mod.object = arm
     o.parent = arm
-if cfg["shape_keys"]:
+if cfg["shape_keys"] and len(h["keys"]):
     if not body.data.shape_keys:
         body.shape_key_add(name="Basis")
     keys = body.data.shape_keys.key_blocks
     coords = np.empty((len(body.data.vertices), 3), "f")
     keys[0].data.foreach_get("co", coords.ravel())
     for k, delta in zip(h["keys"], r["morph"]):
-        if "Rain_" + k in keys:
-            raise ValueError("Existing Rain corrective: " + k)
-        key = body.shape_key_add(name="Rain_" + k, from_mix=False)
+        if prefix + k in keys:
+            raise ValueError("Existing corrective: " + k)
+        key = body.shape_key_add(name=prefix + k, from_mix=False)
         key.value = 0.0
         changed = coords.copy()
         changed[t["idx"]] += delta
@@ -130,10 +136,22 @@ def sample():
 
 
 before = sample()
-roll_sides = [".L", ".R"] if cfg["helpers"] else []
+control_names = (
+    {driven for _, driven, _ in h["ctrl"].tolist()} if len(h["ctrl"]) else set()
+)
+roll_sides = [
+    side
+    for side in (".L", ".R")
+    if cfg["helpers"]
+    and ("UpperArm2" + side) in bn
+    and ("UpperArm" + side) in control_names
+]
 if cfg["motion"]:
     with np.load(cfg["motion"], allow_pickle=False) as clip:
         rows = clip["names"].tolist()
+        missing = [n for n in bn if n not in rows]
+        if missing:
+            raise ValueError("Motion clip missing bones: " + ", ".join(missing[:5]))
         root = clip["translation"]
         rot = clip["rotation"][:, [rows.index(n) for n in bn]]
         sc.render.fps = int(clip["fps"])
@@ -157,7 +175,9 @@ if cfg["motion"]:
         )
     ]
 skin = arm
-if cfg["helpers"] or cfg["shape_keys"]:
+has_helpers = cfg["helpers"] and any(n.startswith("COR-") for n in bn)
+has_keys = cfg["shape_keys"] and bool(len(h["keys"]))
+if has_helpers or has_keys or roll_sides:
     report["bind_offset"], skin = attach(
         sc, arm, body, h, r["cal"], pos, cfg, roll_sides
     )
@@ -177,9 +197,9 @@ def values():
         {
             k.name: float(k.value)
             for k in body.data.shape_keys.key_blocks
-            if k.name.startswith("Rain_") and not k.mute
+            if k.name.startswith(prefix) and not k.mute
         }
-        if cfg["shape_keys"]
+        if cfg["shape_keys"] and body.data.shape_keys
         else {}
     )
 
@@ -288,7 +308,7 @@ if any(lift[side].get("adjusted") for side in ("Left", "Right")):
         wanted.append(source[block].astype(float))
         for block_key in blocks:
             delta = shapes[block_key.name] - raised
-            if not block_key.name.startswith("Rain_"):
+            if not block_key.name.startswith(prefix):
                 if block_key != blocks[0] and not block_key.mute:
                     wanted[-1] += block_key.value * np.einsum(
                         "nji,nj->ni", spin[block], delta
@@ -308,7 +328,7 @@ if any(lift[side].get("adjusted") for side in ("Left", "Right")):
                 left[:] = ".L" in swing
             for suffix, aim in swing.items():
                 part = left if suffix == ".L" else 1 - left
-                shape = o.shape_key_add(name="Rain_InputPose" + suffix, from_mix=False)
+                shape = o.shape_key_add(name=prefix + "InputPose" + suffix, from_mix=False)
                 shape.value = 0.0
                 shape.slider_min, shape.slider_max = 0.0, 1.0
                 report["correctives"] += 1
@@ -427,7 +447,7 @@ if any(lift[side].get("adjusted") for side in ("Left", "Right")):
     moved = np.concatenate(moved)
     report["input_shape"] = {
         "restored": bool(cfg["shape_keys"]),
-        "as_keys": sorted("Rain_InputPose" + k for k in swing),
+        "as_keys": sorted(prefix + "InputPose" + k for k in swing),
         "residual_mm": worst * 1000,
         "bind_change_mm_p50_p95_max": [
             float(np.median(moved)),
@@ -508,7 +528,6 @@ for screen in bpy.data.screens:
             sp.overlay.show_extras = False
             sp.overlay.show_bones = False
             sp.overlay.show_relationship_lines = False
-credit = "Rain Rig (CC) Blender Foundation | studio.blender.org | CC BY 4.0 | https://studio.blender.org/characters/rain/v4/ | Adapted body rig and skinning via WrapFit"
 bpy.data.texts.new("WrapFit - READ ME").write(
     credit
     + "\nPose the WrapFit armature. Clear its action and reset transforms for the bind pose. Helpers and corrective drivers use a hidden reference rig if enabled. No collision simulation."
@@ -528,13 +547,18 @@ for frame in range(sc.frame_end + 1):
             round(float(np.max(np.linalg.norm(sample() - after, axis=1))), 5),
             flush=True,
         )
-if cfg["shape_keys"]:
+if (
+    cfg["shape_keys"]
+    and body.data.shape_keys
+    and body.data.shape_keys.animation_data
+):
     ad = body.data.shape_keys.animation_data
     if any(not f.driver.is_valid for f in ad.drivers):
         raise ValueError("Invalid corrective drivers")
     report["drivers"] = len(ad.drivers)
-    report["peak_shape_weight"] = max(abs(v) for row in samples for v in row.values())
-    if not cfg["motion"] and report["peak_shape_weight"] < 0.001:
+    vals = [abs(v) for row in samples for v in row.values()]
+    report["peak_shape_weight"] = max(vals) if vals else 0.0
+    if not cfg["motion"] and prefix == "Rain_" and report["peak_shape_weight"] < 0.001:
         raise ValueError("No active correctives")
 sc.frame_set(0)
 if not cfg.get("glb", True):
@@ -544,7 +568,7 @@ if not cfg.get("glb", True):
 # Some importers infer slider limits from frame zero. Encode signed weights
 # with an affine change of basis, leaving the saved live .blend untouched.
 # B + w*d == (B + lo*d) + ((w-lo)/span)*(span*d).
-if cfg["shape_keys"]:
+if cfg["shape_keys"] and body.data.shape_keys:
     blocks = body.data.shape_keys.key_blocks
 
     def coordinates(key):
@@ -556,7 +580,7 @@ if cfg["shape_keys"]:
     shift = np.zeros_like(basis)
     ranges = {}
     for k in blocks:
-        if not k.name.startswith("Rain_"):
+        if not k.name.startswith(prefix):
             continue
         if k.mute:
             k.driver_remove("value")
@@ -613,6 +637,6 @@ bpy.ops.export_scene.gltf(
 )
 from verify import check
 
-report["export"] = check(out / "rig.glb", samples, report, bn)
+report["export"] = check(out / "rig.glb", samples, report, bn, prefix=prefix)
 (out / "report.json").write_text(json.dumps(report, indent=2))
 print("Verified", report["export"], flush=True)

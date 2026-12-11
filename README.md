@@ -6,13 +6,13 @@ Transfer a source rig's body skinning to a humanoid GLB. Get an editable Blender
 
 이 폴더를 열고 에이전트에 아래 한 줄을 보내세요.
 
-> WrapFit으로 Rain_v4.blend의 스키닝을 avatar.glb에 옮겨 줘. Blender와 GLB 둘 다 만들고 결과를 확인해 줘.
+> WrapFit으로 source_rig.blend의 스키닝을 avatar.glb에 옮겨 줘. Blender와 GLB 둘 다 만들고 결과를 확인해 줘.
 
 [에이전트 안내](AGENTS.md)와 [선택 설치용 스킬](skills/wrapfit-rig/SKILL.md)을 포함합니다. 스킬 설치 없이도 아래 명령을 쓸 수 있습니다.
 
 ## 준비
 
-1. 스키닝을 가져올 원본 리그를 준비합니다. 지금 버전은 [Blender Studio Rain v4](https://studio.blender.org/characters/rain/v4/)의 본 이름과 컨트롤을 읽으므로 신뢰할 수 있는 Rain v4 원본 파일이 필요합니다. 파일 이름이 Rain_v4.blend이면 타깃 옆이나 이 폴더에 두세요. 다른 위치는 `--rain` 또는 `WRAPFIT_RAIN`으로 지정합니다.
+1. 스키닝을 가져올 Z-up 사람형 원본 리그를 준비합니다(`.blend`, `.fbx`, `.glb`, `.gltf`). 표준 사람형 본 이름은 자동으로 맞추며, 웨이트가 있는 나머지 변형 본은 `COR-` 보조 본으로, 원본 아마추어 드라이버가 연결된 셰이프 키는 자세 보정 키로 함께 옮깁니다. 파일 경로는 `--source` 또는 `WRAPFIT_SOURCE`로 지정합니다(자동 매핑을 덮어쓰려면 `--map map.json`). 예전 이름인 `--rain`, `WRAPFIT_RAIN`과 타깃 옆·이 폴더의 `Rain_v4.blend` 자동 탐색도 그대로 지원하며, [Blender Studio Rain v4](https://studio.blender.org/characters/rain/v4/)는 기존 전용 컨트롤 경로와 크레딧을 유지합니다.
 2. 타깃은 미터 단위로 서 있는 정면(+Z) T/A 자세의 GLB입니다. 손가락과 양다리가 구분되고 몸이 한 메시 오브젝트에 이어져야 합니다. 머리, 머리카락과 옷은 별도 오브젝트여도 됩니다. 삼각형과 텍스처를 내장하고 상위 오브젝트 변환은 적용하세요. Draco, 외부 URI, 뼈에 직접 연결된 장식은 지원하지 않습니다.
 3. Windows x64에서 Blender와 독립 Python을 사용합니다. 검증 환경은 Blender 5.2.1 LTS, Python 3.13.5, NumPy 2.3.5, SciPy 1.17.0입니다. 이 버전은 시험 환경 기록입니다. 기존 환경을 쓸 때는 먼저 아래 점검을 실행하세요. 새 가상 환경을 준비할 때만 `python -m pip install -r requirements.txt`를 사용하세요.
 4. 첫 실행은 Visual Studio의 MSVC x64 C++ 도구와 Windows SDK로 포함된 [Pinocchio 소스](landmarks/native/NOTICE.md)를 빌드합니다. 사용자 캐시는 `MOTIONROOM_RIG_NATIVE_CACHE`로 지정할 수 있습니다. 직접 빌드한 호환 EXE와 같은 폴더의 DLL을 사용하려면 `MOTIONROOM_RIG_EMBEDDING_EXE`를 지정하세요. 컴파일러나 모델을 자동 다운로드하지 않습니다.
@@ -23,26 +23,26 @@ PowerShell에서 Blender가 PATH에 없다면 각 명령에 `--blender "경로/b
 
 ```powershell
 python rig.py --doctor
-python rig.py --target "avatar.glb" --rain "Rain_v4.blend" --out "results/avatar"
+python rig.py --target "avatar.glb" --source "source_rig.blend" --out "results/avatar"
 ```
 
 기본으로 **보조 본과 포즈 보정 셰이프 키가 모두 켜집니다**. 다음 옵션을 위 명령에 붙이세요. 출력 폴더는 비어 있어야 합니다.
 
-| 원하는 결과 | 추가 옵션 | 타깃 본 / 보정 키 |
+| 원하는 결과 | 추가 옵션 | 타깃 본 / 보정 키 (Rain v4 예) |
 |---|---|---|
 | 둘 다 사용 | 생략 또는 `--helpers --shape-keys` | 90 / 71 |
 | 셰이프 키만 사용 | `--no-helpers` | 68 / 71 |
 | 보조 본만 사용 | `--no-shape-keys` | 90 / 0 |
 | 기본 스키닝 | `--no-helpers --no-shape-keys` | 68 / 0 |
 
-보조 본을 끄면 COR 본 22개의 웨이트를 각 본이 따라 움직이는 본으로 합칩니다. 팔과 다리의 분할 본 및 손가락은 유지합니다. 셰이프 키 옵션은 원본 리그에서 옮길 포즈 보정 키에만 적용합니다. 기존 얼굴 표정은 유지합니다. 두 기능 중 하나라도 켜면 Blender 파일에 구동용 원본 참조 리그가 숨겨집니다. GLB에는 타깃 스킨만 내보냅니다.
+보조 본을 끄면 `COR-` 보조 본의 웨이트를 각 본이 따라 움직이는 부모 본으로 합칩니다. 팔과 다리의 분할 본 및 손가락은 원본 리그 구성대로 유지합니다. 셰이프 키 옵션은 원본 리그에서 옮길 포즈 보정 키에만 적용합니다. 기존 얼굴 표정은 유지합니다. 보조 본이나 보정 키가 있는 원본 리그에서는 Blender 파일에 구동용 원본 참조 리그가 숨겨집니다. GLB에는 타깃 스킨만 내보냅니다.
 
 - 몸 스키닝을 비교할 때는 `--body-only`를 붙이세요. 선택한 몸 오브젝트 하나만 출력합니다. 몸과 의상이 하나의 메시로 합쳐져 있으면 먼저 몸을 별도 오브젝트로 분리하세요.
 - 몸이 잘못 선택되면 `--body "Body"`로 Blender에서 가져온 몸 오브젝트 이름을 지정하세요. 기본 선택은 수직 길이가 가장 긴 메시입니다. -Z를 향한 GLB에는 `--flip`을 사용하세요.
 - `rig.blend`에서 WrapFit 아마추어의 포즈를 편집하세요. 기본 0–60프레임은 관절 확인용 동작입니다. 액션을 해제하고 모든 포즈 변환을 지우면 기준 자세로 돌아갑니다.
 - `rig.glb`에는 본과 모프가 같은 클립에 구워집니다. 새 동작에 대한 실시간 드라이버는 Blender에서 동작합니다. GLB의 음수 보정은 기준 형상을 이동해 0~1로 재표현합니다. 원래 값은 glb_weight_ranges의 [최솟값, 배율]을 사용해 복원합니다. 여러 웨이트 세트를 지원하는 뷰어를 사용하세요.
 - `report.json`에 기준 자세 이동량(mm), 무릎 축과 대응 단면 높이(m), 표면 거리, 관절 및 키 수와 내보낸 트랙 검사가 기록됩니다. `consensus=false`이면 단면과 윤곽이 어긋나 기존 윤곽 축을 유지한 경우입니다. 단면 오차는 해부학적 정답과의 오차를 뜻하지 않습니다.
-- 고급 입력 `--motion clip.npz`에는 `names`(원본 리그에서 대응한 유니코드 본 이름 90개), `rotation`(F×90×3×3, Blender Z-up 월드 기준 원본 리그 레스트 대비 회전), `translation`(F×3, 타깃 스케일 루트 이동 m), `fps`(정수)가 필요합니다. 임의의 모션 GLB는 이 형식에 해당하지 않습니다.
+- 고급 입력 `--motion clip.npz`에는 `names`(원본 리그에서 대응한 유니코드 본 이름 목록), `rotation`(F×N×3×3, Blender Z-up 월드 기준 원본 리그 레스트 대비 회전), `translation`(F×3, 타깃 스케일 루트 이동 m), `fps`(정수)가 필요합니다. 임의의 모션 GLB는 이 형식에 해당하지 않습니다.
 
 ## Blender 애드온으로 관절 고치기
 
@@ -55,7 +55,7 @@ python rig.py --target "avatar.glb" --rain "Rain_v4.blend" --out "results/avatar
    blender --command extension install-file -r user_default --enable wrapfit_rig-1.0.0.zip
    ```
 
-2. 3D 뷰 사이드바(N)의 WrapFit 탭 > 설정의 **Rain 파일**에 원본 리그 파일을 고르고 **준비 확인**을 누릅니다. Python, 필요한 꾸러미, 컴파일러가 있는지 알려 줍니다.
+2. 3D 뷰 사이드바(N)의 WrapFit 탭 > 설정의 **원본 리그 파일**에 원본 리그 파일을 고르고 **준비 확인**을 누릅니다. Python, 필요한 꾸러미, 컴파일러가 있는지 알려 줍니다.
 3. **새 리그 만들기**에서 씬의 메시를 고르거나 GLB 파일을 지정하고 **리그 만들기**를 누릅니다. 단계 이름과 남은 시간이 보이고, 끝나면 결과가 지금 씬에 "WrapFit 이름" 컬렉션으로 들어옵니다.
 4. **관절 옮기기**를 누르면 몸의 관절이 이름 붙은 점으로 보입니다(머리, 어깨, 팔꿈치, 무릎…). 점을 눌러 고르고 화살표로 옮깁니다. 손가락 관절은 **손가락 관절도 보기**를 켜면 나옵니다. 고른 점은 흰색, 옮긴 점은 주황색입니다. 좌우 대칭이 기본으로 켜져 있습니다. 옮긴 관절과 옮긴 거리(mm)가 패널에 나오고, **되돌리기**는 고른 관절을 자동으로 잡힌 자리로 돌립니다.
 5. **다시 맞추기**를 누르면 옮긴 관절은 놓은 자리에, 나머지 관절은 있던 자리에 두고 웨이트와 보정을 다시 계산해 씬의 리그를 바꿉니다. 쓰던 액션과 리그를 가리키던 연결은 새 리그로 넘어갑니다. 직접 칠한 웨이트와 고친 보정 키는 넘어오지 않습니다.
@@ -69,7 +69,7 @@ python rig.py --target "avatar.glb" --rain "Rain_v4.blend" --out "results/avatar
 
 A 자세 입력은 표면 등록 **전에** 타깃 자체의 상완·아래팔을 원본 리그의 T 자세 방향으로 올립니다. 이때 타깃의 원래 본과 웨이트는 제거된 상태입니다. 팔과 몸통을 경계 조건으로 삼아 어깨 표면을 변형하고, 그 T 자세에서 리그를 맞춥니다. 첫 맞춤으로 얻은 상완·아래팔 관절을 회전 중심으로 삼아 한 번 더 올리고 다시 맞추므로 A 자세 입력은 표면 등록을 두 번 거칩니다. `target_rest_pose`에는 양팔의 회전량과 회전 중심이 기록됩니다. 최종 애니메이션의 관통 검사는 별도로 실시해야 합니다.
 
-바인드 자세는 T이고, 올린 표면이 바인드 형상으로 남습니다. 완성된 리그의 팔을 올린 회전의 역으로 내린 자세에서, 보조 본과 보정 키를 포함한 실제 스키닝을 정점마다 거꾸로 풀어 입력 표면과의 차이를 구합니다. 보정 키를 켠 결과는 이 차이를 팔마다 `Rain_InputPose.L`, `Rain_InputPose.R` 키로 담고, 팔이 입력 방향으로 내려간 만큼 켭니다. 그래서 팔을 그 각도로 내리면 입력한 A 자세 표면이 그대로 나옵니다. `--no-shape-keys` 결과에는 이 차이를 담을 곳이 없습니다. 바인드 형상에 넣으면 다른 모든 자세의 어깨가 틀어지므로 넣지 않고, A 자세는 스키닝이 내는 만큼만 재현합니다. `input_shape.restored`가 `false`이고 `residual_mm`이 그 자세에서 입력 표면과 벌어진 최대 거리입니다. `Rain_` 보정 키를 끄거나 모프를 버리는 소비자에서도 A 자세가 같은 만큼 달라집니다.
+바인드 자세는 T이고, 올린 표면이 바인드 형상으로 남습니다. 완성된 리그의 팔을 올린 회전의 역으로 내린 자세에서, 보조 본과 보정 키를 포함한 실제 스키닝을 정점마다 거꾸로 풀어 입력 표면과의 차이를 구합니다. 보정 키를 켠 결과는 이 차이를 팔마다 `Source_InputPose.L`, `Source_InputPose.R`(Rain 원본은 `Rain_InputPose.L`, `Rain_InputPose.R`) 키로 담고, 팔이 입력 방향으로 내려간 만큼 켭니다. 그래서 팔을 그 각도로 내리면 입력한 A 자세 표면이 그대로 나옵니다. `--no-shape-keys` 결과에는 이 차이를 담을 곳이 없습니다. 바인드 형상에 넣으면 다른 모든 자세의 어깨가 틀어지므로 넣지 않고, A 자세는 스키닝이 내는 만큼만 재현합니다. `input_shape.restored`가 `false`이고 `residual_mm`이 그 자세에서 입력 표면과 벌어진 최대 거리입니다. 보정 키를 끄거나 모프를 버리는 소비자에서도 A 자세가 같은 만큼 달라집니다.
 
 어깨 윗면은 관절 주위의 회전도 고려합니다. 양쪽 어깨에서 각각 원래 표면 삼각형의 늘어남과 줄어듦을 최소화하도록 회전과 이동을 섞습니다. `target_rest_pose.Left.rotation_blend`와 `Right.rotation_blend`는 이때 선택한 비율입니다. 목 둘레가 열려 있으면 두 몸에서 모두 연속으로 관측되는 단면까지만 굴곡을 비교합니다. 이 경우 해당 프로필의 `partial_profile`이 `true`입니다.
 

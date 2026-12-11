@@ -1,6 +1,6 @@
 ---
 name: wrapfit-rig
-description: Transfer a source rig's skinning, optional helper bones and pose corrective shape keys (currently from Rain v4) to a humanoid GLB using the WrapFit Rig checkout. Use when asked to auto-rig an avatar, apply WrapFit, or export a live Blender rig and a baked GLB.
+description: Transfer any humanoid source rig's skinning, optional helper bones and pose corrective shape keys (.blend, .fbx, .glb, .gltf; including Rain v4) to a humanoid GLB using the WrapFit Rig checkout. Use when asked to auto-rig an avatar, apply WrapFit, or export a live Blender rig and a baked GLB.
 ---
 
 Find the checkout containing rig.py, donor.py and landmarks/native. In the bundled layout it is two levels above this skill. When installed separately use the user's checkout. Read AGENTS.md and README.md there.

@@ -1,11 +1,12 @@
 # Copyright 2026 criel2019
 # SPDX-License-Identifier: MPL-2.0
-"""Command line driver for Rain body transfer."""
+"""Command line driver for WrapFit source rig body transfer."""
 
 import argparse, json, os, shutil, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+SOURCE_SUFFIXES = {".blend", ".fbx", ".glb", ".gltf"}
 
 
 def strip(source, dest):
@@ -90,8 +91,15 @@ def strip(source, dest):
 def main():
     start = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
-    for n in ("target", "rain", "out", "motion", "joints", "cache"):
+    for n in ("target", "out", "motion", "joints", "cache", "map"):
         parser.add_argument("--" + n, type=Path)
+    parser.add_argument(
+        "--source",
+        "--rain",
+        dest="source",
+        type=Path,
+        help="Source humanoid rig (.blend, .fbx, .glb, .gltf)",
+    )
     parser.add_argument("--blender", default=os.getenv("BLENDER", "blender"))
     parser.add_argument(
         "--body-only",
@@ -138,9 +146,9 @@ def main():
     if not args.doctor:
         if not args.target or not args.out:
             parser.error("Supply --target and --out")
-        if not args.rain:
-            candidate = os.getenv("WRAPFIT_RAIN")
-            args.rain = (
+        if not args.source:
+            candidate = os.getenv("WRAPFIT_SOURCE") or os.getenv("WRAPFIT_RAIN")
+            args.source = (
                 Path(candidate)
                 if candidate
                 else next(
@@ -152,9 +160,17 @@ def main():
                     None,
                 )
             )
-        if not args.rain:
-            parser.error("Specify a trusted Rain v4 file via --rain or WRAPFIT_RAIN")
-        for file in [args.target, args.rain] + ([args.motion] if args.motion else []):
+        if not args.source:
+            parser.error(
+                "Specify a source rig file (.blend, .fbx, .glb, .gltf) via --source or WRAPFIT_SOURCE"
+            )
+        if args.source.suffix.lower() not in SOURCE_SUFFIXES:
+            parser.error("Unsupported source format: " + args.source.suffix)
+        for file in (
+            [args.target, args.source]
+            + ([args.motion] if args.motion else [])
+            + ([args.map] if args.map else [])
+        ):
             if not file.is_file():
                 parser.error("Input missing: " + str(file))
         if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
@@ -170,9 +186,16 @@ def main():
     cfg = {
         k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(args).items()
     }
+    cfg["rain"] = cfg["source"]
     cfg["python"] = sys.executable
     with tempfile.TemporaryDirectory(dir=out, prefix="work-") as folder:
         work = Path(folder)
+        source_blend = (
+            args.source.resolve()
+            if args.source.suffix.lower() == ".blend"
+            else work / "source.blend"
+        )
+        cfg["source_blend"] = str(source_blend)
         (work / "config.json").write_text(json.dumps(cfg), encoding="utf8")
         print("01 Geometry only", flush=True)
         strip(args.target, work / "mesh.glb")
@@ -228,7 +251,7 @@ def main():
             if pivots:
                 (work / "pivots.json").write_text(json.dumps(pivots))
                 known = True
-        # Rain and the unlifted target give the same landmarks on every run.
+        # The source rig and the unlifted target give the same landmarks on every run.
         stored = {}
         if args.cache:
             import hashlib
@@ -244,7 +267,10 @@ def main():
                 )
                 return hashlib.sha1(text.encode()).hexdigest()[:16]
 
-            source = args.cache.resolve() / ("rain-" + key(args.rain, args.shape_keys))
+            map_text = args.map.read_text(encoding="utf8") if args.map else ""
+            source = args.cache.resolve() / (
+                "source-" + key(args.source, args.shape_keys, map_text)
+            )
             target = args.cache.resolve() / (
                 "target-" + key(args.target, args.flip, args.body)
             )
@@ -253,10 +279,12 @@ def main():
                 "source.json": source,
                 "target_input.json": target,
             }
+            if args.source.suffix.lower() != ".blend":
+                stored["source.blend"] = source
             for name, folder in stored.items():
                 if (folder / name).is_file():
                     shutil.copy2(folder / name, work / name)
-        stages = [("prepare", args.rain.resolve()), ("solve", None)]
+        stages = [("prepare", source_blend), ("solve", None)]
         refit = True
         for i, (script, scene) in enumerate(
             stages + stages + [("build", work / "scene.blend")], 2
@@ -268,13 +296,11 @@ def main():
             if i in (4, 5) and not refit:
                 continue
             print(i, script, round(time.monotonic() - start, 2), flush=True)
-            command = (
-                [
-                    exe,
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    str(scene),
+            if script in ("prepare", "build"):
+                command = [exe, "-b", "--factory-startup", "--disable-autoexec"]
+                if scene and scene.is_file():
+                    command.append(str(scene))
+                command += [
                     "-t",
                     "8",
                     "--python-exit-code",
@@ -283,13 +309,12 @@ def main():
                     str(ROOT / (script + ".py")),
                     "--",
                 ]
-                if scene
-                else [sys.executable, str(ROOT / (script + ".py"))]
-            )
+            else:
+                command = [sys.executable, str(ROOT / (script + ".py"))]
             subprocess.run(command + [str(work)], check=True)
             if script == "prepare":
                 for name, folder in stored.items():
-                    if not (folder / name).is_file():
+                    if not (folder / name).is_file() and (work / name).is_file():
                         folder.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(work / name, folder / name)
         results = ["rig.blend", "report.json"] + ["rig.glb"] * args.glb

@@ -1,6 +1,6 @@
 # Copyright 2026 criel2019
 # SPDX-License-Identifier: MPL-2.0
-"""Extract Rain, then import a geometry-only target in a separate clean scene."""
+"""Extract the source rig, then import a geometry-only target in a separate clean scene."""
 
 import sys, json, subprocess
 from pathlib import Path
@@ -30,9 +30,27 @@ def landmarks(label, objects):
     print("Completed", label, len(result), flush=True)
 
 
-# Rain and the unlifted target do not change between passes or refits.
+def import_source(source_path, source_blend):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    ext = source_path.suffix.lower()
+    if ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=str(source_path))
+    elif ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=str(source_path))
+    else:
+        raise ValueError("Unsupported source format: " + source_path.suffix)
+    bpy.ops.wm.save_as_mainfile(filepath=str(source_blend), compress=True)
+
+
+# The source rig and the unlifted target do not change between passes or refits.
+source_path = Path(cfg.get("source") or cfg["rain"])
+source_blend = Path(cfg.get("source_blend") or source_path)
 if not ((out / "donor.npz").exists() and (out / "source.json").exists()):
-    landmarks("source", extract(out, cfg["shape_keys"]))
+    if source_path.suffix.lower() != ".blend":
+        import_source(source_path, source_blend)
+    landmarks("source", extract(out, cfg["shape_keys"], cfg.get("map")))
+elif source_path.suffix.lower() != ".blend" and not source_blend.is_file():
+    import_source(source_path, source_blend)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(out / "mesh.glb"), import_pack_images=True)
 objects = [o for o in bpy.context.scene.objects if o.type == "MESH"]

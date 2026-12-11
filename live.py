@@ -1,36 +1,122 @@
 # Copyright 2026 criel2019
 # SPDX-License-Identifier: MPL-2.0
+import re
 import bpy, numpy as np
 from mathutils import Matrix, Vector
 
 
+def _deform_only_constraint(c, r, deform_names):
+    """True when every target of constraint c points to a deform bone on r."""
+    if hasattr(c, "targets"):
+        for t in c.targets:
+            if t.target != r or (t.subtarget and t.subtarget not in deform_names):
+                return False
+        return True
+    target = getattr(c, "target", None)
+    if target is None:
+        return True
+    if target != r:
+        return False
+    sub = getattr(c, "subtarget", "")
+    return not sub or sub in deform_names
+
+
+def _deform_only_driver(fc, r, deform_names):
+    for var in fc.driver.variables:
+        for t in var.targets:
+            if t.id not in (r, r.data):
+                return False
+            if t.bone_target and t.bone_target not in deform_names:
+                return False
+            m = re.search(r'pose\.bones\["([^"]+)"\]', t.data_path or "")
+            if m and m.group(1) not in deform_names:
+                return False
+    return True
+
+
+def _segment_pair(parent_name, helper_name, bn, is_rain):
+    if is_rain:
+        side = helper_name[-2:]
+        a1, a2 = (
+            ("UpperLeg", "LowerLeg")
+            if "Thigh" in helper_name or "Shin_Top" in helper_name
+            else ("LowerLeg", "Foot")
+            if "Shin" in helper_name
+            else ("UpperArm", "LowerArm")
+            if "Upperarm" in helper_name or "Clavicle" in helper_name
+            else ("Hand", "Middle Proximal")
+        )
+        return a1 + side, a2 + side
+    side = parent_name[-2:] if parent_name.endswith((".L", ".R")) else ""
+    stem = parent_name[:-2] if side else parent_name
+    table = {
+        "UpperLeg": ("UpperLeg", "LowerLeg"),
+        "UpperLeg2": ("UpperLeg", "LowerLeg"),
+        "LowerLeg": ("LowerLeg", "Foot"),
+        "LowerLeg2": ("LowerLeg", "Foot"),
+        "Foot": ("LowerLeg", "Foot"),
+        "Toe": ("LowerLeg", "Foot"),
+        "Shoulder": ("UpperArm", "LowerArm"),
+        "UpperArm": ("UpperArm", "LowerArm"),
+        "UpperArm2": ("UpperArm", "LowerArm"),
+        "LowerArm": ("LowerArm", "Hand"),
+        "LowerArm2": ("LowerArm", "Hand"),
+    }
+    if side and stem in table:
+        a1, a2 = table[stem]
+        return a1 + side, a2 + side
+    if side and (stem == "Hand" or " " in stem):
+        if ("Middle Proximal" + side) in bn:
+            return "Hand" + side, "Middle Proximal" + side
+        return "LowerArm" + side, "Hand" + side
+    return "Hips", "Head"
+
+
 def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
-    rain = cfg["rain"]
+    src_blend = cfg.get("source_blend") or cfg.get("source") or cfg["rain"]
+    src_arm = str(h["src_arm"]) if "src_arm" in h else "RIG-rain"
+    src_body = str(h["src_body"]) if "src_body" in h else "GEO-rain-body"
+    prefix = str(h["prefix"]) if "prefix" in h else "Rain_"
+    is_rain = prefix == "Rain_"
     bn = h["names"].tolist()
     bi = bn.index
     B = h["mat"]
     s = o.data.shape_keys
-    with bpy.data.libraries.load(rain, link=False) as (src, dst):
-        dst.objects = ["RIG-rain", "GEO-rain-body"]
-    r, ref = dst.objects
-    collection = bpy.data.collections.new("Rain | Corrective drivers")
+    need_body = bool(cfg["shape_keys"] and len(h["keys"]))
+    with bpy.data.libraries.load(src_blend, link=False) as (src, dst):
+        dst.objects = [src_arm] + ([src_body] if need_body else [])
+    r = dst.objects[0]
+    ref = dst.objects[1] if need_body else None
+    collection = bpy.data.collections.new(prefix.rstrip("_") + " | Corrective drivers")
     sc.collection.children.link(collection)
     collection.objects.link(r)
+    if "src_world" in h:
+        src_world = Matrix(h["src_world"].tolist())
+        if r.parent is not None or r.matrix_world != src_world:
+            r.parent = None
+            r.matrix_world = src_world
+    r.data.pose_position = "POSE"
+    if r.animation_data:
+        r.animation_data.action = None
     r.hide_render = True
     r.hide_set(True)
     r.hide_viewport = False
     p = r.pose.bones
-    b = p["Properties_IKFK"]
-    for k in b.keys():
-        if k == "ik_spine" or k.startswith(("ik_arm_", "ik_leg_", "ik_fingers_")):
-            b[k] = 0.0
+    if "Properties_IKFK" in p:
+        b = p["Properties_IKFK"]
+        for k in b.keys():
+            if k == "ik_spine" or k.startswith(("ik_arm_", "ik_leg_", "ik_fingers_")):
+                b[k] = 0.0
     for n in [
         "FK-Upperarm_Parent.L",
         "FK-Thigh_Parent.L",
         "FK-Upperarm_Parent.R",
         "FK-Thigh_Parent.R",
     ]:
-        p[n].matrix_basis = Matrix.Identity(4)
+        if n in p:
+            p[n].matrix_basis = Matrix.Identity(4)
+
+    R_world = r.matrix_world.to_quaternion().to_matrix()
 
     def origin(n, k, A):
         ob = bpy.data.objects.new(n, None)
@@ -38,41 +124,95 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         ob.parent = arm
         ob.parent_type = "BONE"
         ob.parent_bone = k
-        B = arm.data.bones[k].matrix_local.to_3x3()
-        ob.matrix_basis = (B.inverted() @ Matrix(cal[bi(k)]) @ A).to_4x4()
+        B_loc = arm.data.bones[k].matrix_local.to_3x3()
+        ob.matrix_basis = (B_loc.inverted() @ Matrix(cal[bi(k)]) @ A).to_4x4()
         ob.empty_display_size = 0.012
         ob.hide_render = True
         ob.hide_set(True)
         return ob
 
-    for n, v, u in h["ctrl"].tolist():
-        pb = p[n]
-        pb.matrix_basis = Matrix.Identity(4)
-        A = pb.bone.matrix_local.to_3x3()
-        frame = origin(n + " | parent", u, A)
-        eff = origin(n + " | child", v, A)
-        c = pb.constraints.new("COPY_ROTATION")
-        c.name = "WrapFit FK"
-        c.target = eff
-        c.target_space = "CUSTOM"
-        c.space_object = frame
-        c.owner_space = "LOCAL"
-        c.mix_mode = "REPLACE"
+    ctrl_rows = h["ctrl"].tolist() if len(h["ctrl"]) else []
+    if ctrl_rows:
+        for n, v, u in ctrl_rows:
+            pb = p[n]
+            pb.matrix_basis = Matrix.Identity(4)
+            A = R_world @ pb.bone.matrix_local.to_3x3()
+            frame = origin(n + " | parent", u, A)
+            eff = origin(n + " | child", v, A)
+            c = pb.constraints.new("COPY_ROTATION")
+            c.name = "WrapFit FK"
+            c.target = eff
+            c.target_space = "CUSTOM"
+            c.space_object = frame
+            c.owner_space = "LOCAL"
+            c.mix_mode = "REPLACE"
+    else:
+        deform_names = {b.name for b in r.data.bones if b.use_deform}
+        std_raw = {
+            str(h["raw"][k])
+            for k, name in enumerate(bn)
+            if not name.startswith("COR-")
+        }
+        for pb in p:
+            pb.matrix_basis = Matrix.Identity(4)
+            if pb.name in std_raw:
+                for c in list(pb.constraints):
+                    pb.constraints.remove(c)
+            else:
+                for c in list(pb.constraints):
+                    if not _deform_only_constraint(c, r, deform_names):
+                        pb.constraints.remove(c)
+        if r.animation_data and r.animation_data.drivers:
+            for fc in list(r.animation_data.drivers):
+                m = re.match(r'^pose\.bones\["([^"]+)"\]', fc.data_path)
+                if not m:
+                    continue
+                bname = m.group(1)
+                if bname in std_raw or not _deform_only_driver(fc, r, deform_names):
+                    r.animation_data.drivers.remove(fc)
+        parents = h["pa"]
+        for k, name in enumerate(bn):
+            if k == 0 or name.startswith("COR-"):
+                continue
+            raw_name = str(h["raw"][k])
+            u = bn[parents[k]]
+            pb = p[raw_name]
+            A = R_world @ pb.bone.matrix_local.to_3x3()
+            frame = origin(raw_name + " | parent", u, A)
+            eff = origin(raw_name + " | child", name, A)
+            c = pb.constraints.new("COPY_ROTATION")
+            c.name = "WrapFit FK"
+            c.target = eff
+            c.target_space = "CUSTOM"
+            c.space_object = frame
+            c.owner_space = "LOCAL"
+            c.mix_mode = "REPLACE"
+
     r.update_tag()
     bpy.context.view_layer.update()
 
-    # Sample Rain in the actual target bind, before inserting animation.
-    neutral = np.stack([np.array(p[n].matrix) for n in h["raw"]])
-    control_for = {driven: ctrl for ctrl, driven, _ in h["ctrl"].tolist()}
+    # Sample the source rig in the actual target bind, before inserting animation.
+    W = r.matrix_world
+    neutral_world = np.stack([np.array(W @ p[n].matrix) for n in h["raw"]])
+    control_for = {driven: ctrl for ctrl, driven, _ in ctrl_rows}
     baseline = {}
-    if cfg["shape_keys"]:
+    if need_body:
         ad = s.animation_data_create()
-        for f in ref.data.shape_keys.animation_data.drivers:
-            fc = ad.drivers.from_existing(src_driver=f)
-            fc.data_path = f.data_path.replace('key_blocks["', 'key_blocks["Rain_')
+        wanted_keys = set(h["keys"].tolist())
+        if ref.data.shape_keys and ref.data.shape_keys.animation_data:
+            for f in ref.data.shape_keys.animation_data.drivers:
+                m = re.match(r'^key_blocks\["(.+)"\]\.value$', f.data_path)
+                if not m or m.group(1) not in wanted_keys:
+                    continue
+                fc = ad.drivers.from_existing(src_driver=f)
+                fc.data_path = f.data_path.replace(
+                    'key_blocks["', 'key_blocks["' + prefix
+                )
         for k, m in zip(h["keys"], h["mute"]):
-            key = s.key_blocks["Rain_" + k]
-            key.mute = bool(m and k not in ["Thigh_Fwd.L", "Thigh_Fwd.R"])
+            key = s.key_blocks[prefix + k]
+            key.mute = bool(
+                m and not (is_rain and k in ["Thigh_Fwd.L", "Thigh_Fwd.R"])
+            )
         s.update_tag()
         bpy.context.view_layer.update()
         # Subtract each final driver value, after its own mapping and clamps.
@@ -127,47 +267,61 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
     def size(v):
         return float(np.linalg.norm(v))
 
+    active_helpers = None
+    if not ctrl_rows:
+        driven_bones = set()
+        if r.animation_data and r.animation_data.drivers:
+            for fc in r.animation_data.drivers:
+                m = re.match(r'^pose\.bones\["([^"]+)"\]', fc.data_path)
+                if m:
+                    driven_bones.add(m.group(1))
+        active_helpers = {
+            pb.name
+            for pb in p
+            if len(pb.constraints) > 0 or pb.name in driven_bones
+        }
+
     for k, n in enumerate(bn):
         if not n.startswith("COR-"):
             continue
+        raw_k = str(h["raw"][k])
+        if active_helpers is not None and raw_k not in active_helpers:
+            continue
         m = (
             bi("UpperLeg" + n[-2:])
-            if "Shin_Top" in n
+            if is_rain and "Shin_Top" in n
             else bi(arm.data.bones[n].parent.name)
         )
         Q = np.eye(3)
-        side = n[-2:]
-        a1, a2 = (
-            ("UpperLeg", "LowerLeg")
-            if "Thigh" in n or "Shin_Top" in n
-            else ("LowerLeg", "Foot")
-            if "Shin" in n
-            else ("UpperArm", "LowerArm")
-            if "Upperarm" in n or "Clavicle" in n
-            else ("Hand", "Middle Proximal")
-        )
-        l, rr = bi(a1 + side), bi(a2 + side)
-        ratio = size(baseP[rr] - baseP[l]) / size(B[rr, :3, 3] - B[l, :3, 3])
+        s1, s2 = _segment_pair(bn[m], n, bn, is_rain)
+        l, rr = bi(s1), bi(s2)
+        src_span = size(B[rr, :3, 3] - B[l, :3, 3])
+        dst_span = size(baseP[rr] - baseP[l])
+        if src_span < 1e-6 or dst_span < 1e-6:
+            l, rr = bi("Hips"), bi("Head")
+            src_span = max(size(B[rr, :3, 3] - B[l, :3, 3]), 1e-6)
+            dst_span = max(size(baseP[rr] - baseP[l]), 1e-6)
+        ratio = dst_span / src_span
         am = arm.data.bones[bn[m]].matrix_local
         ak = arm.data.bones[n].matrix_local
         # The anchor on our armature follows the animator's joint rotation.
-        # Rain's deform parent can counter-rotate or stretch independently.
+        # A source deform parent can counter-rotate or stretch independently.
         # Comparing against that deform parent would cancel the very motion
         # the target helper must inherit (particularly upper-arm twist).
         motion_parent = control_for.get(bn[m], str(h["raw"][m]))
-        motion_bind = p[motion_parent].matrix.copy()
+        motion_bind = W @ p[motion_parent].matrix
         refn = empty(
             n + " | origin",
             r,
             motion_parent,
-            motion_bind.inverted() @ frame(Q.T, neutral[k, :3, 3]),
+            motion_bind.inverted() @ frame(Q.T, neutral_world[k, :3, 3]),
         )
         valn = empty(
             n + " | result",
             r,
-            str(h["raw"][k]),
-            Matrix(neutral[k]).inverted()
-            @ frame(Q.T @ np.array(ak)[:3, :3], neutral[k, :3, 3]),
+            raw_k,
+            Matrix(neutral_world[k]).inverted()
+            @ frame(Q.T @ np.array(ak)[:3, :3], neutral_world[k, :3, 3]),
         )
         anchor = empty(
             n + " | bind",
@@ -184,7 +338,7 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         result = empty(n + " | scaled", relay, basis=Matrix.Scale(1.0 / ratio, 4))
         c = arm.pose.bones[n].constraints.new("COPY_TRANSFORMS")
         c.target = result
-        c.name = "Live Rain helper"
+        c.name = "Live Rain helper" if is_rain else "Live source helper"
         c.target_space = "WORLD"
         c.owner_space = "WORLD"
     bpy.context.view_layer.update()
@@ -209,8 +363,8 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         fk = control_for["UpperArm" + n[-2:]]
         raw = str(h["raw"][bi(n)])
         bind = pb.bone.matrix_local
-        reference = empty(n + " | FK frame", r, fk, p[fk].matrix.inverted())
-        value = empty(n + " | native roll", r, raw, p[raw].matrix.inverted() @ bind)
+        reference = empty(n + " | FK frame", r, fk, (W @ p[fk].matrix).inverted())
+        value = empty(n + " | native roll", r, raw, (W @ p[raw].matrix).inverted() @ bind)
         target = empty(n + " | target frame", arm, n, bind.inverted())
         delta = empty(n + " | roll", target)
         c = delta.constraints.new("COPY_ROTATION")
