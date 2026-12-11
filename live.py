@@ -1,6 +1,6 @@
 # Copyright 2026 criel2019
 # SPDX-License-Identifier: MPL-2.0
-import re
+import json, re
 import bpy, numpy as np
 from mathutils import Matrix, Vector
 
@@ -134,11 +134,25 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
 
     p = ctrl_arm.pose.bones
     p_skin = r.pose.bones
+    if not is_rain and not chained:
+        for pb in p:
+            pb.matrix_basis = Matrix.Identity(4)
     if "Properties_IKFK" in p:
         b = p["Properties_IKFK"]
         for k in b.keys():
             if k == "ik_spine" or k.startswith(("ik_arm_", "ik_leg_", "ik_fingers_")):
                 b[k] = 0.0
+    fk_props = (
+        json.loads(str(h["fk_props"]))
+        if "fk_props" in h and str(h["fk_props"])
+        else {}
+    )
+    for bname, props in fk_props.items():
+        if bname in p:
+            pb = p[bname]
+            for prop, val in props.items():
+                if prop in pb:
+                    pb[prop] = val
     for n in [
         "FK-Upperarm_Parent.L",
         "FK-Thigh_Parent.L",

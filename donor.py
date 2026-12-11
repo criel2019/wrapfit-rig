@@ -476,6 +476,8 @@ def _role_score(raw, parsed, role, want_side):
     tokens, alpha, joined, side, is_helper = parsed
     if want_side and side and side != want_side:
         return -100.0
+    if not want_side and side:
+        return -100.0
     score = 0.0
     strong, weak = ROLE_KEYWORDS[role]
     token_set = set(alpha)
@@ -798,6 +800,107 @@ def _driven_pose_keys(body, driver_arms):
     return [k for k in list(sk.key_blocks)[1:] if k.name in driven]
 
 
+RIGIFY_MARKER = (
+    "upper_arm_fk.L",
+    "upper_arm_fk.R",
+    "forearm_fk.L",
+    "forearm_fk.R",
+    "thigh_fk.L",
+    "thigh_fk.R",
+    "shin_fk.L",
+    "shin_fk.R",
+)
+
+
+def _has_ancestor(bone, name):
+    cur = bone.parent
+    while cur is not None:
+        if cur.name == name:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _rigify_controls(by_name, std_to_raw):
+    """Build Rigify FK driving rows and IK/FK + follow property overrides."""
+    ctrl = []
+    fk_props = {}
+
+    def add(c_name, driven, parent_std):
+        if c_name in by_name and driven in std_to_raw and parent_std in std_to_raw:
+            ctrl.append((c_name, driven, parent_std))
+
+    for side in (".L", ".R"):
+        for parent_bone in ("upper_arm_parent" + side, "thigh_parent" + side):
+            if parent_bone in by_name:
+                fk_props[parent_bone] = {"IK_FK": 1.0, "FK_limb_follow": 0.0}
+    if "torso" in by_name:
+        fk_props["torso"] = {"neck_follow": 1.0, "head_follow": 1.0}
+
+    # Rigify spines.basic_spine splits at torso: spine_fk.001 -> spine_fk goes downward
+    # toward Hips, while spine_fk.002 -> spine_fk.003 goes upward toward Chest.
+    mch_spine = by_name.get("MCH-spine")
+    inverted_pelvis = (
+        mch_spine is not None
+        and mch_spine.parent is not None
+        and mch_spine.parent.name == "spine_fk.001"
+    )
+    if inverted_pelvis:
+        if "Spine" in std_to_raw:
+            add("spine_fk.001", "Spine", "Hips")
+            add("spine_fk", "Hips", "Spine")
+        if "Spine2" in std_to_raw:
+            add("spine_fk.002", "Spine2", "Hips")
+            add("spine_fk.003", "Chest", "Spine2")
+        else:
+            add("spine_fk.003", "Chest", "Hips")
+    else:
+        add("spine_fk.001", "Spine", "Hips")
+        add("spine_fk.002", "Spine2", "Spine")
+        add(
+            "spine_fk.003",
+            "Chest",
+            "Spine2" if "Spine2" in std_to_raw else "Spine",
+        )
+
+    chest_ref = next(
+        (x for x in ("Chest", "Spine2", "Spine", "Hips") if x in std_to_raw), "Hips"
+    )
+    add("neck", "Neck", chest_ref)
+    add("head", "Head", "Neck" if "Neck" in std_to_raw else chest_ref)
+
+    for side in (".L", ".R"):
+        sh_ref = "Shoulder" + side if ("Shoulder" + side) in std_to_raw else chest_ref
+        add("shoulder" + side, "Shoulder" + side, chest_ref)
+        add("upper_arm_fk" + side, "UpperArm" + side, sh_ref)
+        add("forearm_fk" + side, "LowerArm" + side, "UpperArm" + side)
+        add("hand_fk" + side, "Hand" + side, "LowerArm" + side)
+        add("thigh_fk" + side, "UpperLeg" + side, "Hips")
+        add("shin_fk" + side, "LowerLeg" + side, "UpperLeg" + side)
+        add("foot_fk" + side, "Foot" + side, "LowerLeg" + side)
+        toe_ctrl = "toe_fk" + side if ("toe_fk" + side) in by_name else "toe" + side
+        add(toe_ctrl, "Toe" + side, "Foot" + side)
+        for rig_f, std_f in (
+            ("f_index", "Index"),
+            ("f_middle", "Middle"),
+            ("f_ring", "Ring"),
+            ("f_pinky", "Little"),
+            ("thumb", "Thumb"),
+        ):
+            u = "Hand" + side
+            for idx, part in (
+                ("01", "Proximal"),
+                ("02", "Intermediate"),
+                ("03", "Distal"),
+            ):
+                v = f"{std_f} {part}{side}"
+                c_name = f"{rig_f}.{idx}{side}"
+                if c_name in by_name and v in std_to_raw and u in std_to_raw:
+                    ctrl.append((c_name, v, u))
+                    u = v
+    return ctrl, fk_props
+
+
 def _extract_general(out, shapes, overrides):
     arms = [
         o
@@ -867,6 +970,14 @@ def _extract_general(out, shapes, overrides):
 
     deform_bones = [b for b in arm.data.bones if b.use_deform]
     by_name = {b.name: b for b in arm.data.bones}
+    is_rigify = ctrl_arm == arm and all(n in by_name for n in RIGIFY_MARKER)
+    fold_to_head = (
+        {b.name for b in deform_bones if _has_ancestor(b, "ORG-face")}
+        if is_rigify and "ORG-face" in by_name
+        else set()
+    )
+    if fold_to_head:
+        deform_bones = [b for b in deform_bones if b.name not in fold_to_head]
     pos = {b.name: np.array(arm.matrix_world @ b.head_local) for b in arm.data.bones}
     wsum = _bone_weights(body, arm)
     parsed = {b.name: _parse_bone_name(b.name) for b in deform_bones}
@@ -888,6 +999,32 @@ def _extract_general(out, shapes, overrides):
             return
         std_to_raw[std] = bone.name
         used_raw.add(bone.name)
+
+    if is_rigify:
+        def _def_at_ctrl(ctrl_name):
+            if ctrl_name not in by_name:
+                return None
+            target_p = pos[ctrl_name]
+            cand = min(
+                deform_bones,
+                key=lambda b: float(np.linalg.norm(pos[b.name] - target_p)),
+            )
+            return cand if float(np.linalg.norm(pos[cand.name] - target_p)) < 0.02 * height else None
+
+        if "DEF-spine" in by_name and by_name["DEF-spine"].use_deform:
+            assign("Hips", by_name["DEF-spine"])
+        assign("Head", _def_at_ctrl("head"))
+        assign("Neck", _def_at_ctrl("neck"))
+        for side in (".L", ".R"):
+            for idx, std_f in (
+                ("01", "Index"),
+                ("02", "Middle"),
+                ("03", "Ring"),
+                ("04", "Little"),
+            ):
+                pname = f"DEF-palm.{idx}{side}"
+                if pname in by_name and by_name[pname].use_deform and wsum.get(pname, 0.0) > 1e-6:
+                    assign(f"{std_f} Palm{side}", by_name[pname])
 
     # 1. Head
     if "Head" not in std_to_raw:
@@ -1251,6 +1388,10 @@ def _extract_general(out, shapes, overrides):
         while cur is not None:
             if cur.name in raw_to_std:
                 return raw_to_std[cur.name]
+            if cur.name.startswith(("ORG-", "MCH-")):
+                def_cand = "DEF-" + cur.name[4:]
+                if def_cand in raw_to_std:
+                    return raw_to_std[def_cand]
             cur = cur.parent
         # Detached-deform helper: pick same-side mapped standard bone with deepest LCA, then nearest.
         cands = [
@@ -1303,13 +1444,16 @@ def _extract_general(out, shapes, overrides):
         driver_arms.extend(o for o in driver_col.all_objects if o.type == "ARMATURE")
     keys = _driven_pose_keys(body, driver_arms) if shapes else []
     masks = {k.vertex_group: np.zeros(len(points), "f") for k in keys if k.vertex_group}
+    head_col = lookup.get(std_to_raw.get("Head", ""))
     for v in me.vertices:
         for g in v.groups:
             n = groups[g.group]
             if n in masks:
                 masks[n][v.index] = g.weight
             if n in lookup and g.weight > 0:
-                weights[v.index, lookup[n]] = g.weight
+                weights[v.index, lookup[n]] += g.weight
+            elif n in fold_to_head and head_col is not None and g.weight > 0:
+                weights[v.index, head_col] += g.weight
 
     row_sum = weights.sum(1)
     weighted = np.flatnonzero(row_sum > 1e-6)
@@ -1380,17 +1524,21 @@ def _extract_general(out, shapes, overrides):
             obj.matrix_world = flip_mat @ old_world
         bpy.context.view_layer.update()
 
+    ctrl, fk_props = _rigify_controls(by_name, std_to_raw) if is_rigify else ([], {})
     mapping = {raw: names[idx] for raw, idx in lookup.items()}
     credit = str(bpy.context.scene.get("attribution") or GENERAL_CREDIT)
     print(
         "Source rig",
         arm.name,
+        "rigify" if is_rigify else "general",
         "body",
         body.name,
         "bones",
         len(names),
         "helpers",
         sum(1 for n in names if n.startswith("COR-")),
+        "ctrl",
+        len(ctrl),
         "keys",
         len(keys),
         "flipped" if flip_z else "",
@@ -1405,7 +1553,8 @@ def _extract_general(out, shapes, overrides):
         pa=pa,
         mat=mat,
         raw=raw_list,
-        ctrl=np.empty((0, 3), dtype="<U1"),
+        ctrl=ctrl if ctrl else np.empty((0, 3), dtype="<U1"),
+        fk_props=json.dumps(fk_props) if fk_props else "",
         keys=[k.name for k in keys],
         mute=[k.mute for k in keys],
         delta=delta,
