@@ -1,5 +1,7 @@
 # WrapFit Rig
 
+**한국어** | [English](README.en.md) | [日本語](README.ja.md) | [中文](README.zh-CN.md)
+
 Transfer a source rig's body skinning to a humanoid GLB. Get an editable Blender rig and one baked glTF animation. Windows x64, Python, Blender and local C++ tools are required. Assets are supplied separately.
 
 ## 에이전트에게 맡기기
