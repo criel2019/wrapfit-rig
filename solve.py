@@ -256,10 +256,22 @@ def main(out):
         target_axis = mat[elbow, :3, 3] - position
         rotation = swing(source_axis, target_axis)
         ratio = info["target_radius"] / info["source_radius"]
+        is_rain = str(d["prefix"]) == "Rain_" if "prefix" in d else True
+        src_len = float(np.linalg.norm(source_axis))
+        dst_len = float(np.linalg.norm(target_axis))
+        unit_src = source_axis / src_len if src_len > 1e-6 else np.zeros(3)
+        len_ratio = dst_len / src_len if src_len > 1e-6 else ratio
         for child in np.flatnonzero(d["pa"] == joint):
             if names[child].startswith("COR-"):
                 offset = d["mat"][child, :3, 3] - d["mat"][joint, :3, 3]
-                mat[child, :3, 3] = position + ratio * (rotation @ offset)
+                if is_rain:
+                    mat[child, :3, 3] = position + ratio * (rotation @ offset)
+                else:
+                    axial = float(np.dot(offset, unit_src)) * unit_src
+                    radial = offset - axial
+                    mat[child, :3, 3] = position + rotation @ (
+                        len_ratio * axial + ratio * radial
+                    )
         source_section = (
             v,
             f,
