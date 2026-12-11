@@ -1,0 +1,50 @@
+schema_version = "1.0.0"
+
+id = "wrapfit_rig"
+version = "1.0.0"
+name = "WrapFit Rig"
+tagline = "Transfer the Rain body rig and refit after moving joints"
+maintainer = "criel2019"
+type = "add-on"
+
+tags = ["Rigging"]
+
+blender_version_min = "5.2.0"
+
+license = ["SPDX:MPL-2.0", "SPDX:LGPL-2.1-or-later", "SPDX:MIT"]
+copyright = ["2026 criel2019"]
+
+platforms = ["windows-x64"]
+
+[permissions]
+files = "Read the character and Rain files, write results beside them"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".venv/",
+  ".ruff_cache/",
+  ".env*",
+  "results/",
+  "wrapfit_results/",
+  "work-*/",
+  "report.json",
+  "skills/",
+  "AGENTS.md",
+  "*.pyc",
+  "*.zip",
+  "*.blend*",
+  "*.glb",
+  "*.gltf",
+  "*.fbx",
+  "*.vrm",
+  "*.npz",
+  "*.npy",
+  "*.mp4",
+  "*.png",
+  "*.log",
+  "*.exe",
+  "*.dll",
+  "*.lib",
+  "*.obj",
+]
