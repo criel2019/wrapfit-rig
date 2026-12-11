@@ -128,6 +128,8 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         r.data.pose_position = "POSE"
         if r.animation_data:
             r.animation_data.action = None
+            if not is_rain:
+                r.animation_data.use_nla = False
         r.hide_render = True
         r.hide_set(True)
         r.hide_viewport = False
@@ -304,7 +306,11 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
         if bone:
             ob.parent_type = "BONE"
             ob.parent_bone = bone
-            basis = Matrix.Translation((0, -parent.data.bones[bone].length, 0)) @ basis
+            b = parent.data.bones[bone]
+            if b.use_relative_parent:
+                basis = b.matrix_local @ basis
+            else:
+                basis = Matrix.Translation((0, -b.length, 0)) @ basis
         if basis is not None:
             ob.matrix_parent_inverse = basis
         ob.empty_display_size = 0.012

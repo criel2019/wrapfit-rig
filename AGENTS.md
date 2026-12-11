@@ -1,6 +1,6 @@
 # Applying WrapFit Rig
 
-When asked to rig a GLB, work from this directory and use rig.py. Read README.md for the supported input and output contract. Locate the supplied GLB, the source humanoid rig file (.blend, .fbx, .glb, or .gltf; Rain v4 and Blender Rigify .blend files drive their FK controls directly), Python with NumPy/SciPy, and Blender. Check WRAPFIT_SOURCE (or legacy WRAPFIT_RAIN) and BLENDER first. Do not download a character, replace software or overwrite an existing result.
+When asked to rig a GLB, work from this directory and use rig.py. Read README.md for the supported input and output contract. Locate the supplied GLB, the source humanoid rig file (.blend, .fbx, .glb, or .gltf; Rain v4, Blender Rigify, and Auto-Rig Pro .blend files drive their FK controls directly), Python with NumPy/SciPy, and Blender. Check WRAPFIT_SOURCE (or legacy WRAPFIT_RAIN) and BLENDER first. Do not download a character, replace software or overwrite an existing result.
 
 1. Run `python rig.py --doctor` with the selected Blender. This can build the bundled native solver locally. If it fails, report the exact missing prerequisite.
 2. Run `python rig.py --target "<target.glb>" --source "<source_rig.blend>" --out "<new directory>"`. Pass `--map "<map.json>"` only if auto bone mapping needs overrides (legacy `--rain` alias is still accepted). Use `--blender` if needed. Helpers and pose shape keys default to on. Only pass --no-helpers or --no-shape-keys when requested. Keep the existing target skin out of the transfer.
