@@ -114,6 +114,8 @@ def attach(sc, arm, o, h, cal, baseP, cfg, roll_sides):
                 ob.data.pose_position = "POSE"
                 if ob.animation_data:
                     ob.animation_data.action = None
+                    if not is_rain:
+                        ob.animation_data.use_nla = False
     else:
         with bpy.data.libraries.load(src_blend, link=False) as (src, dst):
             dst.objects = [src_arm] + ([src_body] if need_body else [])

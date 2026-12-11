@@ -1378,15 +1378,16 @@ def _extract_general(out, shapes, overrides):
             torso_bones.append(b)
     if neck_bones and "Neck" not in std_to_raw:
         assign("Neck", neck_bones[0])
-    if len(torso_bones) == 1:
-        assign("Spine", torso_bones[0])
-    elif len(torso_bones) == 2:
-        assign("Spine", torso_bones[0])
-        assign("Chest", torso_bones[1])
-    elif len(torso_bones) >= 3:
-        assign("Spine", torso_bones[0])
-        assign("Spine2", torso_bones[-2])
-        assign("Chest", torso_bones[-1])
+    if not (is_arp and ("Spine" in std_to_raw or "Chest" in std_to_raw)):
+        if len(torso_bones) == 1:
+            assign("Spine", torso_bones[0])
+        elif len(torso_bones) == 2:
+            assign("Spine", torso_bones[0])
+            assign("Chest", torso_bones[1])
+        elif len(torso_bones) >= 3:
+            assign("Spine", torso_bones[0])
+            assign("Spine2", torso_bones[-2])
+            assign("Chest", torso_bones[-1])
 
     # 6. Optional Shoulder (clavicle), Toe, split "*2" bones, and Fingers.
     head_ancestors = {b.name for b in _ancestors(head_bone)} | {head_bone.name}

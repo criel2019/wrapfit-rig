@@ -269,7 +269,7 @@ def main():
 
             map_text = args.map.read_text(encoding="utf8") if args.map else ""
             source = args.cache.resolve() / (
-                "source-" + key(args.source, args.shape_keys, map_text)
+                "source-" + key(args.source, args.shape_keys, map_text, ROOT / "donor.py")
             )
             target = args.cache.resolve() / (
                 "target-" + key(args.target, args.flip, args.body)
