@@ -80,3 +80,13 @@ A 자세 입력은 표면 등록 **전에** 타깃 자체의 상완·아래팔�
 의상은 주변 몸 웨이트를 참조합니다. 옷 충돌, 천 시뮬레이션, 헤어 물리, 얼굴 리깅, 손발 접촉 보정은 포함하지 않습니다. 비인간형, 몸이 생략된 의상 일체형, 손가락이 붙은 모델은 랜드마크 추출에 실패할 수 있습니다. 검증 후에도 움직이는 실루엣을 확인하세요.
 
 [구성요소 고지와 Rain 크레딧](NOTICE.md) · [라이선스](LICENSE)
+
+## Star History
+
+<a href="https://www.star-history.com/#criel2019/wrapfit-rig&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=criel2019/wrapfit-rig&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=criel2019/wrapfit-rig&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=criel2019/wrapfit-rig&type=Date" />
+ </picture>
+</a>
