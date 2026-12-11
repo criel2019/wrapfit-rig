@@ -20,3 +20,6 @@ __pycache__/
 results/
 work-*/
 report.json
+!docs/media/
+!docs/media/*.mp4
+!docs/media/*.gif

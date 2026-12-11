@@ -4,6 +4,10 @@
 
 将源骨骼绑定（Body Skinning）迁移到任意人形 GLB 角色上，输出可编辑的 Blender 绑定文件（`rig.blend`）以及一份烘焙好的 glTF 动画（`rig.glb`）。运行环境要求 Windows x64、Python、Blender 与本地 C++ 编译工具。角色资产需自行准备。
 
+[![WrapFit Rig 演示视频预览](docs/media/preview.gif)](docs/media/wrapfit_rig_promo.mp4)
+
+[观看完整视频（46 秒，MP4 含音频）](docs/media/wrapfit_rig_promo.mp4) — 演示模型：[Rain v4](https://studio.blender.org/characters/rain/v4/)（Blender Studio，CC BY 4.0）、Anime female base model by minimoku
+
 ## 交给 Agent 自动运行
 
 打开此文件夹，向你的 Agent 发送下面这一句即可：

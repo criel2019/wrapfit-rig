@@ -4,6 +4,10 @@
 
 Transfer a source rig's body skinning to a humanoid GLB. Get an editable Blender rig and one baked glTF animation. Windows x64, Python, Blender, and local C++ tools are required. Assets are supplied separately.
 
+[![WrapFit Rig demo video preview](docs/media/preview.gif)](docs/media/wrapfit_rig_promo.mp4)
+
+[Watch full video (46 s, MP4 with audio)](docs/media/wrapfit_rig_promo.mp4) — Demo models: [Rain v4](https://studio.blender.org/characters/rain/v4/) (Blender Studio, CC BY 4.0), Anime female base model by minimoku
+
 ## Delegate to an Agent
 
 Open this folder and send the line below to your agent:

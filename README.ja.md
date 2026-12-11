@@ -4,6 +4,10 @@
 
 ソースリグのボディスキニングをヒューマノイド GLB へ転写します。編集可能な Blender リグ（`rig.blend`）とベイク済み glTF アニメーション（`rig.glb`）を出力します。Windows x64、Python、Blender、ローカルの C++ ビルドツールが必要です。キャラクターアセットは別途ご用意ください。
 
+[![WrapFit Rig デモ動画プレビュー](docs/media/preview.gif)](docs/media/wrapfit_rig_promo.mp4)
+
+[フル動画を見る（46秒・MP4・音声あり）](docs/media/wrapfit_rig_promo.mp4) — デモモデル：[Rain v4](https://studio.blender.org/characters/rain/v4/)（Blender Studio、CC BY 4.0）、Anime female base model by minimoku
+
 ## エージェントに任せる
 
 このフォルダを開いて、エージェントに次の一行を送ってください。

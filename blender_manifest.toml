@@ -29,6 +29,7 @@ paths_exclude_pattern = [
   "wrapfit_results/",
   "work-*/",
   "report.json",
+  "docs/",
   "skills/",
   "AGENTS.md",
   "*.pyc",
